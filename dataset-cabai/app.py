@@ -1229,11 +1229,9 @@ def analyze_synergy_and_confidence(preds, classes, is_fruit=False, lesion_ratio=
 # ==========================================
 # 4. FUNGSI VALIDATOR KEABSAHAN OBJEK (GATEKEEPER)
 # ==========================================
-def validate_chili_input(img, cnn_model, min_conf=65.0):
+def validate_chili_input(img, cnn_model, gate_model, min_conf=65.0):
     """
-    Memeriksa apakah citra benar-benar merupakan daun atau buah cabai
-    berdasarkan spektrum pigmen biologis (Klorofil daun & Kapsantin buah cabai)
-    serta ambang batas keyakinan model CNN.
+    Menolak objek non-cabai dengan model biner sebelum menjalankan diagnosis.
     """
     img_rgb = img.convert("RGB").resize((160, 160))
     arr_rgb = np.array(img_rgb, dtype=np.float32)
@@ -1298,9 +1296,15 @@ def validate_chili_input(img, cnn_model, min_conf=65.0):
                         # else: lesion_ratio tetap apa adanya
                     # Jika lesion_ratio >= 15%: bercak sudah jelas, tidak override
 
-    # Preprocessing citra untuk inferensi model
+    # Gerbang biner cabai/non-cabai dijalankan sebelum model diagnosis.
     processed = ImageOps.fit(img.convert("RGB"), (224, 224), Image.Resampling.LANCZOS)
     img_arr = preprocess_input(np.expand_dims(np.array(processed, dtype=np.float32), 0))
+    p_chili = float(np.asarray(gate_model.predict(img_arr, verbose=0)).reshape(-1)[0])
+    if p_chili < 0.70:
+        empty_preds = np.zeros(int(cnn_model.output_shape[-1]), dtype=np.float32)
+        return False, f"Objek tidak dikenali sebagai daun atau buah cabai (keyakinan cabai {p_chili * 100:.1f}%). Arahkan kamera ke satu daun atau buah cabai.", empty_preds, 0, 0.0, total_biomarker, is_fruit, lesion_ratio
+
+    # Hanya citra yang lolos gerbang yang diteruskan ke model penyakit.
     preds = cnn_model.predict(img_arr, verbose=0)[0]
     top_idx = int(np.argmax(preds))
     conf = float(preds[top_idx]) * 100.0
@@ -1338,13 +1342,17 @@ def load_unified_ai():
         if os.path.exists(p):
             try:
                 m = load_model(p)
-                return m, os.path.basename(p)
+                gate_path = os.path.join(base_dir, "model", "model_cabai_gate.keras")
+                if not os.path.exists(gate_path):
+                    raise FileNotFoundError("Model penyaring cabai tidak ditemukan: model/model_cabai_gate.keras")
+                gate = load_model(gate_path)
+                return m, gate, os.path.basename(p)
             except Exception:
                 continue
     raise FileNotFoundError("Model tidak ditemukan di folder model/")
 
 try:
-    model, model_name = load_unified_ai()
+    model, gate_model, model_name = load_unified_ai()
     # Model lama masih punya 10 output. Label Bukan Cabai baru aktif setelah
     # model 11 kelas selesai dilatih ulang.
     output_count = int(model.output_shape[-1])
@@ -1354,6 +1362,7 @@ try:
     model_ok = True
 except Exception as e:
     model = None
+    gate_model = None
     model_name = None
     MODEL_CLASSES = UNIFIED_CLASSES[1:]
     model_ok = False
@@ -1581,7 +1590,7 @@ if image_data is not None:
         # Jalankan Validasi Keabsahan Objek (Gatekeeper)
         with st.spinner("🔍 Menganalisis citra tanaman cabai..."):
             is_valid, reject_reason, preds, top_idx, confidence, total_bio, is_fruit, lesion_ratio = validate_chili_input(
-                image_rgb, model, min_conf=threshold_slider
+                image_rgb, model, gate_model, min_conf=threshold_slider
             )
 
         if not is_valid:

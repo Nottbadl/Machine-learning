@@ -201,6 +201,16 @@ test_loss, test_acc = best_m.evaluate(test_ds, verbose=1)
 print(f"\n🎯 HASIL AKHIR PADA DATA TEST INDEPENDEN:")
 print(f"   • Akurasi Testing = {test_acc*100:.2f}%")
 print(f"   • Loss Testing    = {test_loss:.4f}")
+test_probs = best_m.predict(test_ds, verbose=0)
+y_true = np.concatenate([np.argmax(labels.numpy(), axis=1) for _, labels in test_ds])
+y_pred = np.argmax(test_probs, axis=1)
+print("\nRecall per kelas pada data test:")
+for class_index, class_name in enumerate(class_names):
+    class_mask = y_true == class_index
+    class_total = int(np.sum(class_mask))
+    class_correct = int(np.sum(y_pred[class_mask] == class_index))
+    recall = (class_correct / class_total * 100.0) if class_total else 0.0
+    print(f"   • {class_name}: {class_correct}/{class_total} ({recall:.1f}%)")
 print("="*68)
 
 # Simpan sebagai model utama

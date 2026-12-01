@@ -22,7 +22,11 @@ FILES = [
     "Eggplant Solanum melongena.jpg", "Banana plant leaf.jpg",
     "Banana Plant image.jpg", "Cocos nucifera leaves from Villupuram dt IMG 3903.JPG",
     "Orange tree leaves 134.jpeg", "Young banana plant 1.jpg",
-    "Single Watermelon Leaf 2000px.jpg",
+    "Single Watermelon Leaf 2000px.jpg", "Hand Image.jpg", "Hand - Fingers.jpg",
+    "Right Hand Fingers.png", "Hand, fingers - back but two of them.jpg",
+    "Fingers.jpg", "Hand - Flickr - Stiller Beobachter.jpg",
+    "Hand at beach photographed in light from sunrise.jpg",
+    "Close up hands (Unsplash).jpg", "Palm Of Earth.jpg", "Finger.jpg",
 ]
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
 HEADERS = {"User-Agent": "ChiliDocAIStudent/1.0 (openly licensed course dataset)"}
