@@ -1,10 +1,15 @@
 import os
 import shutil
+import sys
 import numpy as np
 import tensorflow as tf
 from tensorflow.keras.models import load_model
 from tensorflow.keras import layers, models
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
+
+# Output laporan memakai emoji; paksa UTF-8 agar tidak gagal pada console Windows.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
@@ -18,7 +23,24 @@ unified_model_path = "model/model_cabai_unified.h5"
 IMAGE_SIZE = (224, 224)
 BATCH_SIZE = 32
 
-print("Membuat tf.data pipeline untuk 10 kelas gabungan...")
+# Model baru wajib memiliki contoh positif dan negatif pada setiap split.
+# Folder Bukan Cabai sengaja disiapkan terpisah agar objek non-cabai tidak
+# tercampur dengan label penyakit cabai.
+negative_class = "Bukan Cabai"
+for split_dir in (train_dir, val_dir, test_dir):
+    negative_dir = os.path.join(split_dir, negative_class)
+    image_count = sum(
+        1 for name in os.listdir(negative_dir)
+        if os.path.isfile(os.path.join(negative_dir, name))
+        and name.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp"))
+    ) if os.path.isdir(negative_dir) else 0
+    if image_count == 0:
+        raise ValueError(
+            f"Kelas '{negative_class}' belum memiliki gambar di {negative_dir}. "
+            "Tambahkan foto objek non-cabai ke train, val, dan test sebelum melatih ulang."
+        )
+
+print("Membuat tf.data pipeline untuk kelas cabai dan bukan cabai...")
 raw_train_ds = tf.keras.utils.image_dataset_from_directory(
     train_dir,
     image_size=IMAGE_SIZE,
@@ -47,6 +69,28 @@ class_names = raw_train_ds.class_names
 num_classes = len(class_names)
 print(f"\nTotal Kelas: {num_classes}")
 print("Daftar Kelas:", class_names)
+
+# Beri bobot lebih besar pada kelas dengan contoh lebih sedikit agar
+# kelas minoritas tidak kalah selama optimasi.
+class_counts = {
+    class_name: sum(
+        1 for name in os.listdir(os.path.join(train_dir, class_name))
+        if os.path.isfile(os.path.join(train_dir, class_name, name))
+        and name.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp"))
+    )
+    for class_name in class_names
+}
+total_images = sum(class_counts.values())
+class_weight = {
+    index: total_images / (num_classes * class_counts[class_name])
+    for index, class_name in enumerate(class_names)
+}
+if any(count == 0 for count in class_counts.values()):
+    empty_classes = [name for name, count in class_counts.items() if count == 0]
+    raise ValueError(f"Kelas training kosong: {empty_classes}")
+
+print("Jumlah gambar per kelas:", class_counts)
+print("Bobot kelas:", class_weight)
 
 # Data augmentation
 data_augmentation = tf.keras.Sequential([
@@ -123,13 +167,28 @@ callbacks = [
     )
 ]
 
-print("\nMemulai pelatihan model pada 4.600+ gambar gabungan (5 Epoch)...")
-model.fit(
+print(f"\nMemulai pelatihan model pada {sum(class_counts.values())} gambar ({num_classes} kelas, maksimum 5 epoch)...")
+history = model.fit(
     train_ds,
     epochs=5,
     validation_data=val_ds,
-    callbacks=callbacks
+    callbacks=callbacks,
+    class_weight=class_weight
 )
+
+# Tampilkan Rekap Tabel Nilai Accuracy & Loss per Epoch
+print("\n" + "="*68)
+print("📊 REKAP LENGKAP ACCURACY & LOSS PER EPOCH (UNTUK LAPORAN):")
+print("="*68)
+print(f"{'Epoch':<8} | {'Train Loss':<12} | {'Train Acc (%)':<15} | {'Val Loss':<12} | {'Val Acc (%)':<15}")
+print("-" * 68)
+for i in range(len(history.history['loss'])):
+    t_loss = history.history['loss'][i]
+    t_acc = history.history['accuracy'][i] * 100
+    v_loss = history.history['val_loss'][i]
+    v_acc = history.history['val_accuracy'][i] * 100
+    print(f"{i+1:<8} | {t_loss:<12.4f} | {t_acc:<15.2f} | {v_loss:<12.4f} | {v_acc:<15.2f}")
+print("="*68)
 
 # Evaluasi pada data testing
 print("\nMengevaluasi model pada data test gabungan...")
@@ -139,8 +198,11 @@ else:
     best_m = model
 
 test_loss, test_acc = best_m.evaluate(test_ds, verbose=1)
-print(f"\nHasil Evaluasi Testing Gabungan: Akurasi = {test_acc*100:.2f}%, Loss = {test_loss:.4f}")
+print(f"\n🎯 HASIL AKHIR PADA DATA TEST INDEPENDEN:")
+print(f"   • Akurasi Testing = {test_acc*100:.2f}%")
+print(f"   • Loss Testing    = {test_loss:.4f}")
+print("="*68)
 
 # Simpan sebagai model utama
 best_m.save("model/model_cabai.h5")
-print("Model gabungan berhasil disimpan di model/model_cabai.h5 dan model/model_cabai_unified.h5")
+print("\n✅ Model gabungan berhasil disimpan di model/model_cabai.h5 dan model/model_cabai_unified.h5")

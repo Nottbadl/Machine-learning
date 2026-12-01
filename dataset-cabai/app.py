@@ -855,9 +855,10 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==========================================
-# 3. BASIS PENGETAHUAN 10 KELAS LENGKAP
+# 3. BASIS PENGETAHUAN DIAGNOSIS CABAI DAN LABEL OBJEK
 # ==========================================
 UNIFIED_CLASSES = [
+    "Bukan Cabai",
     "Antraknosa Patek",
     "Bercak Daun Cercospora",
     "Bercak Putih",
@@ -1202,27 +1203,11 @@ def analyze_synergy_and_confidence(preds, classes, is_fruit=False, lesion_ratio=
         elif c1 == "Tanaman dan Daun Sehat" and c2 != "Tanaman dan Daun Sehat" and p2_raw >= 25.0:
             is_early_stage = True
             
-    # Kalibrasi Tingkat Keyakinan (Mantap & Tegas)
-    if is_healthy_fruit:
-        c1_calibrated = min(98.8, max(88.0, 96.5 - float(lesion_ratio) * 1.5))
-        c2_calibrated = p2_raw
-        combined_confidence = c1_calibrated
-    elif is_co_infection:
-        c1_calibrated = min(96.0, max(78.0, p1_raw + (p2_raw * 0.4)))
-        c2_calibrated = min(90.0, max(60.0, p2_raw * 1.5))
-        combined_confidence = min(98.5, (p1_raw + p2_raw) * 1.1)
-    elif is_early_stage:
-        c1_calibrated = min(95.0, max(75.0, p1_raw + 20.0))
-        c2_calibrated = p2_raw
-        combined_confidence = c1_calibrated
-    else:
-        # Diagnosis Tunggal (Single Dominant Diagnosis)
-        if p1_raw >= 60.0:
-            c1_calibrated = min(99.6, 75.0 + (p1_raw - 60.0) * 0.6)
-        else:
-            c1_calibrated = min(94.0, max(78.0, p1_raw + 26.0))
-        c2_calibrated = p2_raw
-        combined_confidence = c1_calibrated
+    # Tampilkan probabilitas asli model. Nilai softmax bukan probabilitas
+    # terkalibrasi, jadi jangan menaikkannya dengan heuristik buatan.
+    c1_calibrated = p1_raw
+    c2_calibrated = p2_raw
+    combined_confidence = p1_raw
         
     pair_key = frozenset([c1, c2])
     sinergi_info = SINERGI_PENYAKIT.get(pair_key, None)
@@ -1244,7 +1229,7 @@ def analyze_synergy_and_confidence(preds, classes, is_fruit=False, lesion_ratio=
 # ==========================================
 # 4. FUNGSI VALIDATOR KEABSAHAN OBJEK (GATEKEEPER)
 # ==========================================
-def validate_chili_input(img, cnn_model, min_conf=40.0):
+def validate_chili_input(img, cnn_model, min_conf=65.0):
     """
     Memeriksa apakah citra benar-benar merupakan daun atau buah cabai
     berdasarkan spektrum pigmen biologis (Klorofil daun & Kapsantin buah cabai)
@@ -1324,12 +1309,18 @@ def validate_chili_input(img, cnn_model, min_conf=40.0):
     is_valid = True
     alasan = ""
     
-    if total_biomarker < 3.5:
+    second_conf = float(np.partition(preds, -2)[-2]) * 100.0 if len(preds) > 1 else 0.0
+    confidence_margin = conf - second_conf
+
+    if MODEL_CLASSES and MODEL_CLASSES[top_idx] == "Bukan Cabai":
         is_valid = False
-        alasan = "Citra tidak terdeteksi memiliki karakteristik warna biologis daun cabai hijau/kuning maupun buah cabai merah."
-    elif conf < min_conf and total_biomarker < 14.0:
+        alasan = f"Objek dikenali sebagai bukan cabai ({conf:.1f}%). Arahkan kamera ke daun atau buah cabai."
+    elif conf < min_conf:
         is_valid = False
-        alasan = f"Objek tidak memiliki pola visual daun atau buah cabai yang dikenali (Tingkat kecocokan terlalu rendah: {conf:.1f}%)."
+        alasan = f"AI belum cukup yakin untuk memberi diagnosis (prediksi tertinggi {conf:.1f}%, batas {min_conf:.0f}%). Coba foto daun cabai lebih dekat dan jelas."
+    elif confidence_margin < 15.0:
+        is_valid = False
+        alasan = f"Dua kemungkinan diagnosis masih berdekatan ({conf:.1f}% dan {second_conf:.1f}%). Ambil foto ulang dengan fokus pada satu daun cabai."
         
     return is_valid, alasan, preds, top_idx, conf, total_biomarker, is_fruit, lesion_ratio
 
@@ -1354,10 +1345,17 @@ def load_unified_ai():
 
 try:
     model, model_name = load_unified_ai()
+    # Model lama masih punya 10 output. Label Bukan Cabai baru aktif setelah
+    # model 11 kelas selesai dilatih ulang.
+    output_count = int(model.output_shape[-1])
+    MODEL_CLASSES = UNIFIED_CLASSES if output_count == len(UNIFIED_CLASSES) else UNIFIED_CLASSES[1:]
+    if output_count != len(MODEL_CLASSES):
+        raise ValueError(f"Model memiliki {output_count} output, label tersedia {len(MODEL_CLASSES)}")
     model_ok = True
 except Exception as e:
     model = None
     model_name = None
+    MODEL_CLASSES = UNIFIED_CLASSES[1:]
     model_ok = False
     model_err = str(e)
 
@@ -1387,12 +1385,12 @@ with st.sidebar:
 
     with st.expander("⚙️ Pengaturan Sensitivitas", expanded=False):
         threshold_slider = st.slider(
-            "Filter Objek (%):",
-            min_value=20,
-            max_value=70,
-            value=40,
+            "Keyakinan minimal untuk diagnosis (%):",
+            min_value=50,
+            max_value=95,
+            value=65,
             step=5,
-            help="Ambang batas keyakinan minimal AI sebelum objek non-cabai ditolak."
+            help="Prediksi di bawah batas ini akan diminta untuk difoto ulang. Ini membantu menahan hasil yang ragu, tetapi model tetap perlu dilatih dengan contoh objek non-cabai agar dapat mengenali tanaman lain."
         )
         engine_mode = st.radio(
             "Mesin Analisis:",
@@ -1619,7 +1617,7 @@ AI menolak mendiagnosis untuk mencegah kesalahan analisis dan menjaga keakuratan
             # ========================================================
             # KASUS B: OBJEK VALID DAUN / BUAH CABAI
             # ========================================================
-            diag = analyze_synergy_and_confidence(preds, UNIFIED_CLASSES, is_fruit=is_fruit, lesion_ratio=lesion_ratio)
+            diag = analyze_synergy_and_confidence(preds, MODEL_CLASSES, is_fruit=is_fruit, lesion_ratio=lesion_ratio)
             c1 = diag["c1"]
             c2 = diag["c2"]
             p1_raw = diag["p1_raw"]
@@ -1770,7 +1768,7 @@ AI menolak mendiagnosis untuk mencegah kesalahan analisis dan menjaga keakuratan
             PROB_COLORS = ["#059669", "#f59e0b", "#94a3b8"]
             for i in range(min(3, len(sorted_indices))):
                 idx = sorted_indices[i]
-                c_name = UNIFIED_CLASSES[idx]
+                c_name = MODEL_CLASSES[idx]
                 p_val = float(preds_display[idx]) * 100.0
                 is_primary = (idx == diag["c1_idx"])
                 is_secondary = (is_multi and idx == diag["c2_idx"])

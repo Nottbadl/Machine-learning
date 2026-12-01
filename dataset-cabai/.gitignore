@@ -10,6 +10,20 @@ __pycache__/
 dataset_cabai/
 dataset_cabai_baru/
 dataset_cabai_unified/
+!dataset_cabai_unified/
+dataset_cabai_unified/*
+!dataset_cabai_unified/train/
+dataset_cabai_unified/train/*
+!dataset_cabai_unified/train/Bukan Cabai/
+!dataset_cabai_unified/train/Bukan Cabai/.gitkeep
+!dataset_cabai_unified/val/
+dataset_cabai_unified/val/*
+!dataset_cabai_unified/val/Bukan Cabai/
+!dataset_cabai_unified/val/Bukan Cabai/.gitkeep
+!dataset_cabai_unified/test/
+dataset_cabai_unified/test/*
+!dataset_cabai_unified/test/Bukan Cabai/
+!dataset_cabai_unified/test/Bukan Cabai/.gitkeep
 
 # Log & file sementara
 *.log
