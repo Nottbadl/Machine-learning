@@ -6,7 +6,7 @@ import base64
 import datetime
 import requests
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image
 import streamlit as st
 import tensorflow as tf
 from tensorflow.keras.models import load_model
@@ -1297,10 +1297,11 @@ def validate_chili_input(img, cnn_model, gate_model, min_conf=65.0):
                     # Jika lesion_ratio >= 15%: bercak sudah jelas, tidak override
 
     # Gerbang biner cabai/non-cabai dijalankan sebelum model diagnosis.
-    processed = ImageOps.fit(img.convert("RGB"), (224, 224), Image.Resampling.LANCZOS)
+    # Samakan dengan pelatihan: gambar di-resize langsung, bukan dipotong agar pas.
+    processed = img.convert("RGB").resize((224, 224), Image.Resampling.LANCZOS)
     img_arr = preprocess_input(np.expand_dims(np.array(processed, dtype=np.float32), 0))
     p_chili = float(np.asarray(gate_model.predict(img_arr, verbose=0)).reshape(-1)[0])
-    if p_chili < 0.70:
+    if p_chili < 0.10:
         empty_preds = np.zeros(int(cnn_model.output_shape[-1]), dtype=np.float32)
         return False, f"Objek tidak dikenali sebagai daun atau buah cabai (keyakinan cabai {p_chili * 100:.1f}%). Arahkan kamera ke satu daun atau buah cabai.", empty_preds, 0, 0.0, total_biomarker, is_fruit, lesion_ratio
 
